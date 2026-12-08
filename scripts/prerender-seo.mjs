@@ -10,6 +10,7 @@ const escapeXml = (value) => String(value).replaceAll("&", "&amp;").replaceAll("
 const calculators = new Map();
 const calculatorPattern = /simple\('([^']+)',\s*'([^']+)',\s*'([^']+)',\s*'([^']+)',\s*'([^']+)'/gu;
 for (const match of mathSource.matchAll(calculatorPattern)) {
+  if (calculators.has(match[1])) throw new Error("Duplicate calculator slug: " + match[1]);
   calculators.set(match[1], { slug: match[1], title: match[2], category: match[3], description: match[4], formula: match[5] });
 }
 const staticPages = {
@@ -56,8 +57,20 @@ function setTag(html, regex, replacement) {
 }
 function routePath(path) { return path === "/" ? "/" : path.replace(/\/+$/u, ""); }
 function canonicalPath(path) { const clean = routePath(path); return clean === "/" ? "/" : clean + "/"; }
-const paths = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/gu)].map((match) => routePath(new URL(match[1]).pathname));
-if (!paths.length) throw new Error("Sitemap contains no URLs; refusing to prerender an empty site.");
+const sitemapLocations = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/gu)].map((match) => match[1].trim());
+if (!sitemapLocations.length) throw new Error("Sitemap contains no URLs; refusing to prerender an empty site.");
+const paths = sitemapLocations.map((location) => {
+  const url = new URL(location);
+  if (url.protocol !== "https:" || url.origin !== origin || url.search || url.hash) {
+    throw new Error("Sitemap URL must use the canonical HTTPS origin without query or hash: " + location);
+  }
+  const expectedPath = canonicalPath(url.pathname);
+  if (url.pathname !== expectedPath) throw new Error("Sitemap URL must use a trailing-slash canonical path: " + location);
+  return routePath(url.pathname);
+});
+if (new Set(sitemapLocations).size !== sitemapLocations.length || new Set(paths).size !== paths.length) {
+  throw new Error("Sitemap contains duplicate URLs or routes.");
+}
 for (const path of paths) {
   let page = staticPages[path];
   const calculatorMatch = path.match(/^\/calculator\/([^/]+)$/u);
@@ -110,5 +123,21 @@ for (const path of paths) {
   const output = path === "/" ? "dist/index.html" : join("dist", canonicalPath(path).slice(1), "index.html");
   await mkdir(dirname(output), { recursive: true });
   await writeFile(output, html, "utf8");
+
+  const generated = await readFile(output, "utf8");
+  const required = [
+    "<title>" + escapeHtml(page.title) + "</title>",
+    '<meta name="description" content="' + escapeHtml(page.description) + '" />',
+    '<link rel="canonical" href="' + escapeHtml(url) + '" />',
+    "<h1>" + escapeHtml(page.heading) + "</h1>"
+  ];
+  for (const tag of required) {
+    if (!generated.includes(tag)) throw new Error("Generated page is missing expected SEO content for " + path + ": " + tag);
+  }
 }
-console.log("Prerendered " + paths.length + " Calcrekha routes with route-specific titles, descriptions, canonical URLs and crawlable content.");
+const uniqueTitles = new Set(paths.map((path) => {
+  const calculatorMatch = path.match(/^\/calculator\/([^/]+)$/u);
+  return calculatorMatch ? calculators.get(calculatorMatch[1]).title + " | Calcrekha" : staticPages[path].title;
+}));
+if (uniqueTitles.size !== paths.length) throw new Error("Generated public page titles must be unique.");
+console.log("Verified " + paths.length + " unique canonical sitemap routes and prerendered matching Calcrekha pages.");
