@@ -14,7 +14,7 @@ function NativeAd() {
   useEffect(() => {
     const script = document.createElement('script')
     script.async = true
-    script.setAttribute('fetchpriority', 'high')
+    script.setAttribute('fetchpriority', 'low')
     script.setAttribute('data-cfasync', 'false')
     script.src = 'https://bauval.org/21/2855f4e3b1f5e0520426ab8a8aa5e4e7'
     const host = document.getElementById('container-2855f4e3b1f5e0520426ab8a8aa5e4e7')
